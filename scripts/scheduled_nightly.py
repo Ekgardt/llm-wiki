@@ -216,6 +216,37 @@ def _reclaim_step() -> _Step:
     )
 
 
+def _refused_appends_step() -> _Step:
+    """Write back the daily-log blocks a writer race refused, before compile reads the day.
+
+    A breadcrumb append is a whole-file replace with a precondition on the
+    bytes it read; when two sessions append in the same second the slower one
+    is quarantined and its block is written nowhere. The refusal keeps both
+    images, so the block is recoverable, and its replay under the original
+    operation id closes the refusal by lineage. It was a manual command, and a
+    vault with several agents met the race every day: doctor stayed red for a
+    loss that one command would have undone. See
+    `docs/adr/0011-the-nightly-replays-a-refused-append.md`.
+    """
+    return _Step(
+        "Step 0c: replaying appends a writer race refused...",
+        "refused_appends",
+        _script("repair_refused_appends.py") + ["--apply"],
+        120,
+    )
+
+
+def _opening_steps() -> list[_Step]:
+    """The steps that run before compile, in order."""
+    return [
+        _capture_adoption_step(),
+        _reclaim_step(),
+        _refused_appends_step(),
+        _queue_step(),
+        _episode_step(),
+    ]
+
+
 # The queue worker's wall time ends a margin before this step is killed. See
 # `docs/research/2026-09-14-no-task-is-claimed-to-be-killed.md`.
 QUEUE_STEP_SECONDS = 600
@@ -592,7 +623,7 @@ def worst_case_seconds() -> float:
     """
     from self_update import WORST_CASE_SECONDS as UPDATE_SECONDS
 
-    steps = [_capture_adoption_step(), _reclaim_step(), _queue_step(), _episode_step()]
+    steps = _opening_steps()
     steps += [_compile_step(), _fact_keys_step(), *_post_compile_steps()]
     waits = COMPILE_IDLE_WAIT_SECONDS + _compile_wait_seconds()
     budgets = NIGHTLY_GENERATION_BUDGET_SECONDS + HEALTH_REPORT_BUDGET_SECONDS
@@ -679,11 +710,7 @@ def _prune_reports(log) -> None:
 
 
 def _nightly_steps(run_step, log, _ownership: OwnerLease | None = None) -> int:
-    failures = _run_steps(
-        run_step,
-        log,
-        [_capture_adoption_step(), _reclaim_step(), _queue_step(), _episode_step()],
-    )
+    failures = _run_steps(run_step, log, _opening_steps())
 
     # Step 2 must not skip compile just because a hook-triggered one runs.
     _wait_for_compile_idle(log)

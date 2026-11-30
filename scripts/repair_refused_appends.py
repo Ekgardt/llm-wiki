@@ -162,9 +162,18 @@ def _collect(coordinator, vault: Path) -> list[OwedAppend]:
 
 
 def _replay(vault: Path, owed: list[OwedAppend]) -> None:
-    """The same operation id: the coordinator hands the next ordinal and the parent."""
+    """The same operation id: the coordinator hands the next ordinal and the parent.
+
+    The nightly runs this while sessions may still be appending, so a replay
+    can meet the same race that refused the original. That block stays owed
+    and the next run finds it again; it never stops the blocks after it.
+    """
     for item in owed:
-        record = append_knowledge(item.operation_id, vault / item.path, item.delta)
+        try:
+            record = append_knowledge(item.operation_id, vault / item.path, item.delta)
+        except Exception as exc:  # noqa: BLE001 - one block never stops the others
+            print(f"deferred {item.path} from {item.transaction_id}: {type(exc).__name__}: {exc}")
+            continue
         print(f"appended {len(item.delta)} bytes to {item.path} ({record.state})")
 
 

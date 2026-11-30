@@ -130,3 +130,40 @@ def test_an_attempt_a_retry_already_closed_is_not_listed():
     )
 
     assert repair._quarantined(database) == [("lost", "post-tool:y")]
+
+
+def test_a_replay_that_meets_the_race_again_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
+    """The nightly replays while sessions still append; one refusal defers one block."""
+    from types import SimpleNamespace
+
+    written: list[str] = []
+
+    def append(operation_id, path, delta):
+        if operation_id == "post-tool:first":
+            raise RuntimeError("precondition_failed")
+        written.append(operation_id)
+        return SimpleNamespace(state="committed")
+
+    monkeypatch.setattr(repair, "append_knowledge", append)
+    owed = [
+        repair.OwedAppend("txn-1", "post-tool:first", "knowledge/daily/2026-09-05.md", BLOCK),
+        repair.OwedAppend("txn-2", "post-tool:second", "knowledge/daily/2026-09-05.md", BLOCK),
+    ]
+
+    repair._replay(tmp_path, owed)
+
+    assert written == ["post-tool:second"]
+    assert "deferred knowledge/daily/2026-09-05.md from txn-1" in capsys.readouterr().out
+
+
+def test_the_nightly_replays_refused_appends_before_compile_reads_the_day():
+    """ADR 0011: the race recurred every day, and only a manual command undid it."""
+    import scheduled_nightly
+
+    steps = scheduled_nightly._opening_steps()
+    labels = [step.label for step in steps]
+    replay = steps[labels.index("refused_appends")]
+
+    assert labels.index("reclaim") < labels.index("refused_appends") < labels.index("episodes")
+    assert replay.command[1].endswith("repair_refused_appends.py")
+    assert replay.command[-1] == "--apply"

@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The nightly replays a refused append** (ADR 0011). A daily-log breadcrumb
+  refused by a writer race is written back by Step 0c, which runs
+  `repair_refused_appends.py --apply` before the compile, so doctor no longer
+  stays red for a block that one command recovers. A replay that meets the
+  race again is deferred to the next pass instead of failing the night.
+
 - **Antigravity is a supported host again** (ADR 0010), built from what a running
   Antigravity fires. `scripts/antigravity_hook.py` handles `SessionStart` (the
   bounded context is injected as a system message), `PostToolUse` (commands and
@@ -95,6 +101,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   `docs/research/2026-09-23-the-json-queue-import-goes.md`.
 
 ### Fixed
+
+- **The systemd timers no longer stop a pass inside its own bounds.** The
+  nightly's worst case passed three hours when the structural lint got 300 s,
+  so `TimeoutStartSec` is now 4 h nightly and 6 h weekly, the limits the Windows
+  task already used.
 
 - **A reboot no longer locks a macOS vault** (ADR 0009). macOS renumbers APFS
   volumes at boot, and runtime file identities stored the volume as `st_dev`: after

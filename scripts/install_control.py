@@ -612,7 +612,7 @@ def _scheduled_path(uv_path: Path) -> str:
 # A oneshot service has no start timeout by default, so a hung pass would hold its
 # lease forever. The limits match the Windows tasks and sit above each pass's own worst
 # case. See `docs/research/2026-09-14-ci-and-scheduler-gaps.md`.
-SYSTEMD_START_LIMITS = {"nightly": "3h", "weekly": "5h"}
+SYSTEMD_START_LIMITS = {"nightly": "4h", "weekly": "6h"}
 
 
 def _systemd_service(root: Path, state_root: Path, uv_path: Path, kind: str) -> bytes:
