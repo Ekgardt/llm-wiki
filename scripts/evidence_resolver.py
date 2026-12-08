@@ -1187,7 +1187,7 @@ def _slice_boundaries(
     compile part is most likely to have been. A `stop` bounds the scan for a
     piece known to be short, and the end of the file then counts only inside it.
 
-    Sorted and deduplicated because `_slice_from` hashes forward from one
+    Sorted and deduplicated because `_hash_slices` hashes forward from one
     candidate to the next and needs them ascending. `offsets` must be ascending
     too, as `_slice_offsets` returns them: the scan starts after `start` by
     bisection and ends at the first offset past `stop`, instead of walking the
@@ -1225,22 +1225,68 @@ def _finer_piece_scans(content: bytes, skip: set[int]) -> list[tuple[int, int]]:
     return scans
 
 
-def _slice_from(
+def _hash_slices(
     content: bytes,
     start: int,
-    digest: str,
+    index: dict[bytes, int],
     *,
-    offsets: list[int] | None = None,
+    offsets: list[int],
     stop: int | None = None,
-) -> bytes | None:
+) -> None:
+    """Record what every candidate slice beginning at `start` hashes to.
+
+    The first slice to reach a hash keeps it, so the index answers what a
+    search walking the starts and ends in the same order would have found.
+    """
     running = hashlib.sha256()
     cursor = start
     for boundary in _slice_boundaries(content, start, offsets=offsets, stop=stop):
         running.update(content[cursor:boundary])
         cursor = boundary
-        if running.hexdigest() == digest:
-            return content[start:boundary]
-    return None
+        index.setdefault(running.digest()[:_SLICE_KEY_BYTES], start << 32 | boundary)
+
+
+# A slice is keyed by the first 16 bytes of its SHA-256, which halves what the
+# largest day's index holds (445 532 slices on 2026-12-08); a hit is checked
+# against the whole digest before it is returned.
+_SLICE_KEY_BYTES = 16
+
+# Every slice a part search could find in one day, keyed by the day's own hash.
+# Measured 2026-12-08: a lint resolved 1 926 distinct parts, each search
+# rehashing the slices of up to 43 starts, and spent 107 of its 116 s there;
+# indexing the 79 days once costs 2 s. Callers that resolve a day's citations
+# together (the lint does) build each day's index once; two days are kept so a
+# caller alternating between two days does not rebuild either.
+_SLICE_INDEX: OrderedDict[str, dict[bytes, int]] = OrderedDict()
+_SLICE_INDEX_DAYS = 2
+
+
+def _slice_index(content: bytes, content_hash: str) -> dict[bytes, int]:
+    index = _SLICE_INDEX.get(content_hash)
+    if index is not None:
+        _SLICE_INDEX.move_to_end(content_hash)
+        return index
+    index = _index_slices(content)
+    _SLICE_INDEX[content_hash] = index
+    while len(_SLICE_INDEX) > _SLICE_INDEX_DAYS:
+        _SLICE_INDEX.popitem(last=False)
+    return index
+
+
+def _index_slices(content: bytes) -> dict[bytes, int]:
+    """Every entry-aligned slice starting where a part of this day starts."""
+    index: dict[bytes, int] = {}
+    # Historical citations may name a marker-based part that is now split at
+    # capture headings. Both layouts still require an exact historical hash.
+    starts = sorted({start for start, _end in (
+        *_marker_part_bounds(content), *_daily_part_bounds(content)
+    )})
+    offsets = _slice_offsets(content)
+    for start in starts:
+        _hash_slices(content, start, index, offsets=offsets)
+    for start, stop in _finer_piece_scans(content, set(starts)):
+        _hash_slices(content, start, index, offsets=offsets, stop=stop)
+    return index
 
 
 # Answers of `compile_part_slice`, keyed by the day's own hash and the part's.
@@ -1278,21 +1324,17 @@ def _part_slice_bounds(content: bytes, digest: str) -> tuple[int, int] | None:
     present verbatim and in place, which is the append-only argument a
     transparency log makes with a consistency proof (RFC 6962).
     """
-    # Historical citations may name a marker-based part that is now split at
-    # capture headings. Both layouts still require an exact historical hash.
-    starts = sorted({start for start, _end in (
-        *_marker_part_bounds(content), *_daily_part_bounds(content)
-    )})
-    offsets = _slice_offsets(content)
-    for start in starts:
-        found = _slice_from(content, start, digest, offsets=offsets)
-        if found is not None:
-            return start, start + len(found)
-    for start, stop in _finer_piece_scans(content, set(starts)):
-        found = _slice_from(content, start, digest, offsets=offsets, stop=stop)
-        if found is not None:
-            return start, start + len(found)
-    return None
+    try:
+        key = bytes.fromhex(digest)[:_SLICE_KEY_BYTES]
+    except ValueError:
+        return None
+    packed = _slice_index(content, sha256_bytes(content)).get(key)
+    if packed is None:
+        return None
+    start, end = packed >> 32, packed & 0xFFFFFFFF
+    if sha256_bytes(content[start:end]) != digest:
+        return None
+    return start, end
 
 
 class EvidenceResolver:
