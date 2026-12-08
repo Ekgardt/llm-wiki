@@ -135,6 +135,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The structural lint fits the nightly again.** It resolved each citation of a
+  grown day by rehashing that day's slices, so the lint took 116 s on an idle
+  machine and outran its 300 s bound on every nightly from 2026-12-04. The
+  resolver now indexes a day's slices once (a hit is still checked against the
+  whole SHA-256) and the lint resolves citations grouped by day: 10 s, same report.
+- **A second weekly consolidation of a note is written.** With no dated history
+  block (ADR 0012), a later pass could produce the same bytes over a page that
+  changed since, and its transaction id, bound only to the result, named the
+  earlier committed one; the write failed with "target drift". The id now also
+  binds the page it replaces.
+
 - **The systemd timers no longer stop a pass inside its own bounds.** The
   nightly's worst case passed three hours when the structural lint got 300 s,
   so `TimeoutStartSec` is now 4 h nightly and 6 h weekly, the limits the Windows
