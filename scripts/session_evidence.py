@@ -369,7 +369,7 @@ def write_session_evidence(
     written to the capture-failure trail, so it is never silent (audit H5,
     `docs/research/2026-09-10-a-lost-session-record-is-written-down.md`).
     """
-    from markdown_transaction import stable_operation_id
+    from markdown_transaction import TransactionDriftError, stable_operation_id
 
     body = render_transcript(transcript).strip()
     if not body:
@@ -387,6 +387,14 @@ def write_session_evidence(
             coordinator,
             owner,
         )
+    except TransactionDriftError as exc:
+        # This exact text was committed once already and a later copy replaced
+        # it: a capture intent drained after the detached path wrote a newer
+        # record. The record is on disk and newer, so nothing was lost.
+        if exc.paths == (relative,):
+            return path
+        _record_lost_record(exc, str(fields.get("session") or ""))
+        return None
     except Exception as exc:  # noqa: BLE001 - recorded, never raised
         _record_lost_record(exc, str(fields.get("session") or ""))
         return None

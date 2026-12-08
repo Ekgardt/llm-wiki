@@ -145,6 +145,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   changed since, and its transaction id, bound only to the result, named the
   earlier committed one; the write failed with "target drift". The id now also
   binds the page it replaces.
+- **An older copy of a session record arriving late is no longer a lost
+  capture.** The queue path renders the evidence frozen in a capture intent;
+  when it drained after the detached path had written a newer copy, it re-sent
+  a text already committed once, and the transaction refused it as "target
+  drift". The newer copy is on disk, so the writer now treats that refusal as
+  done instead of recording a loss.
 
 - **The systemd timers no longer stop a pass inside its own bounds.** The
   nightly's worst case passed three hours when the structural lint got 300 s,
