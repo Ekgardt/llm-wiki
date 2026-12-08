@@ -3387,10 +3387,38 @@ def _points_at(source: SourceKey, blocks: frozenset[tuple[str, str]], pages: fro
     return _page_name(path) in pages
 
 
+def _page_reference_lists(relative_path: str, read: dict[str, str]) -> str:
+    """The `## Evidence` and `## Related` lists of a compiled page, read from its file.
+
+    The index leaves them out (`corpus_snapshot._is_reference_section`), so the
+    chunk that matched carries none of them. Read once per page per answer; a page
+    that cannot be read, or is larger than any page may be, names nothing more.
+    """
+    if relative_path in read:
+        return read[relative_path]
+    from corpus_snapshot import (
+        MAX_CORPUS_FILE_BYTES,
+        is_compiled_note,
+        reference_sections_text,
+    )
+
+    text = ""
+    if is_compiled_note(relative_path):
+        try:
+            path = _vault_root() / relative_path
+            if path.stat().st_size <= MAX_CORPUS_FILE_BYTES:
+                text = reference_sections_text(path.read_bytes())
+        except (OSError, ValueError):
+            text = ""
+    read[relative_path] = text
+    return text
+
+
 def _pointed_sources(
     chunk: RetrievalCandidate,
     display_meta: Mapping[str, Mapping[str, Any]],
     by_source: Mapping[SourceKey, Sequence[RetrievalCandidate]],
+    pages_read: dict[str, str] | None = None,
 ) -> list[SourceKey]:
     """The pool's sources a compiled page names: its evidence blocks and its wikilinks."""
     if _is_episodic(chunk.relative_path):
@@ -3398,6 +3426,10 @@ def _pointed_sources(
     from co_activation import links_in
 
     text = lane_score.candidate_text(chunk, display_meta)
+    references = _page_reference_lists(
+        chunk.relative_path, {} if pages_read is None else pages_read
+    )
+    text = f"{text}\n{references}" if references else text
     blocks = _referenced_blocks(text)
     pages = frozenset(links_in(text))
     return [source for source in by_source if _points_at(source, blocks, pages)]
@@ -3425,8 +3457,9 @@ def _complete_from_pages(
     not pull further. Teyler & Rudy 2007: a partial cue that activates the index
     retrieves the episode; the page is the index, its references the cue.
     """
+    pages_read: dict[str, str] = {}
     for chunk in list(state.admitted):
-        for source in _pointed_sources(chunk, display_meta, by_source):
+        for source in _pointed_sources(chunk, display_meta, by_source, pages_read):
             _admit_pointed(source, by_source, state)
 
 

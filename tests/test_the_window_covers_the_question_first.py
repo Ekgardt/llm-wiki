@@ -124,6 +124,27 @@ def test_an_admitted_page_pulls_in_the_block_and_the_page_it_names() -> None:
     assert window == [pool[0][0].candidate_id, pool[3][0].candidate_id, pool[4][0].candidate_id]
 
 
+def test_a_page_pulls_in_what_its_file_names_when_the_matched_chunk_names_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    """The index leaves a note's reference lists out, so the completion reads the page file."""
+    page = tmp_path / PAGE
+    page.parent.mkdir(parents=True)
+    page.write_text("# Needle\n\n## Lesson\nthe needle\n\n" + _page_text()[len("the needle\n\n"):])
+    monkeypatch.setenv("LLM_WIKI_ROOT", str(tmp_path))
+    pool = [
+        (_chunk(PAGE, "Lesson", 0), {"content": "the needle"}),
+        (_chunk(PAGE, "Lesson", 100), {"content": "more of the page"}),
+        (_chunk(PAGE, "Lesson", 200), {"content": "and more"}),
+        (_chunk(DAY_ONE, "[10:00:00] session_end | s1", 0), {"content": "zzz"}),
+        (_chunk(OTHER, "Top", 0), {"content": "zzz"}),
+    ]
+
+    window = _window(pool, "needle", 3)
+
+    assert window == [pool[0][0].candidate_id, pool[3][0].candidate_id, pool[4][0].candidate_id]
+
+
 def test_an_episode_points_at_nothing() -> None:
     """Only a compiled page carries an index; a turn quoting a reference pulls nothing."""
     pool = [
