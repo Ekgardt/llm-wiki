@@ -181,7 +181,7 @@ def test_the_draft_reads_the_tags_of_the_project_its_entries_name(vault, monkeyp
 
     [prompt] = model.draft_prompts
     block = _module_tags_block(prompt)
-    assert "- product-a: backend, queue" in block
+    assert "- product-a: backend (1), queue (1)" in block
     assert "router" not in block  # product-b is not in this batch
     assert "shell" not in block  # nor is work outside every project
     assert "reuse" in block.casefold()
@@ -264,3 +264,23 @@ def test_notes_from_unregistered_work_are_tagged_from_the_no_project_pool(vault,
     assert "project" not in frontmatter
     assert frontmatter["tags"] == ["shell", "lease-renewal"]
     assert "New tags: lease-renewal (no project)." in _log(vault)
+
+
+def test_a_genre_a_generic_word_or_a_ticket_key_is_never_a_tag(vault, monkeypatch):
+    _registered(vault)
+    proposed = ["runbook", "Tools", "HOUS-15", "lease-renewal", "houston-v2"]
+
+    _compile(monkeypatch, _operation("create", "lease-expiry", proposed))
+
+    assert _frontmatter(vault, "lease-expiry")["tags"] == ["lease-renewal", "houston-v2"]
+
+
+def test_the_pool_counts_each_tag_and_hides_the_ones_that_name_no_module(vault, monkeypatch):
+    _note(vault, "lease-retry", 'project: "product-a"\ntags: [queue, runbook]\n')
+    _registered(vault)
+
+    model = _compile(monkeypatch, _operation("create", "lease-expiry", ["queue"]))
+
+    block = _module_tags_block(model.draft_prompts[0])
+    [pool] = [line for line in block.splitlines() if line.startswith("- product-a:")]
+    assert pool == "- product-a: queue (2), backend (1)"

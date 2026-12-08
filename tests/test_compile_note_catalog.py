@@ -300,7 +300,7 @@ def test_a_catalog_too_long_to_describe_still_lists_every_note_and_compiles(
             f"Backend topic {index}",
             f"Backend topic {index} settles one durable rule about the queue and its lease renewal.",
         )
-    window = 20_000
+    window = 20_600
     monkeypatch.setenv(WINDOW_ENV, str(window))
     model = _model(monkeypatch, _operation("backend-renewal", "Backend renewal", "Renew before expiry."))
 
@@ -324,7 +324,7 @@ def test_a_batch_the_notes_published_before_it_crowd_out_stays_pending(
     """The run went on refreshing each batch; a grown catalog used to refuse it whole."""
     import compile_memory
 
-    monkeypatch.setenv(WINDOW_ENV, "16500")
+    monkeypatch.setenv(WINDOW_ENV, "17100")
     daily = vault / "knowledge" / "daily" / f"{DAY}.md"
     [batch] = compile_memory.pack_compile_batches(
         compile_memory.snapshot_compile_inputs([daily]), model=None

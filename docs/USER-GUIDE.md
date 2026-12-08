@@ -649,11 +649,14 @@ dropped, and the compile's line in `knowledge/log.local.md` names it:
 
 The model also tags each note with the modules it is about: areas inside a
 repository, such as a service or a subsystem, never the project itself. The draft
-reads the tags the live notes of each project in the batch already use, and for
-work in no registered repository the tags of notes without a project; it is told
-to reuse one and to create a new tag only when none fits. The compile folds each
+reads the tags the live notes of each project in the batch already use, with how
+many notes carry each, and for work in no registered repository the tags of notes
+without a project; it is told to give one to four, the most specific first, to
+reuse one and to create a new tag only when none fits. The compile folds each
 tag to lowercase kebab-case of at most 40 characters, drops the note's own project
-name and repeats, and keeps five per note. A new note gets them as
+name, repeats, and any tag that names no module — a genre such as `runbook`, a
+generic word such as `tools`, a ticket key such as `abc-15` — and keeps five per
+note. A new note gets them as
 `tags: [backend, queue]`. An update appends its new tags after the note's existing
 ones and never removes one; a note stops gaining tags at eight, and one whose
 `tags:` is not a list is left alone. A tag that no live note of the same project
