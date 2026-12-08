@@ -74,6 +74,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Search skips a note's reference lists.** A compiled note's `## Evidence` and
+  `## Related` sections are no longer retrieval chunks (chunker
+  `markdown-heading-extractor/v6`). On the installed vault they were half the
+  indexed bytes of the notes, and a list of slugs titled "Related" won queries on
+  the words of those slugs. The completion step reads the lists from the page
+  file, so an answer still pulls in the daily blocks and notes a page names. The
+  nightly rebuilds the generation under the new chunker.
+
 - Links are bare `[[slug]]`, resolved from the vault root as Obsidian does; no
   backlink lines are written and the `missing_backlinks` lint check is retired.
 - The nightly reports an optional feature whose library is absent as skipped, not

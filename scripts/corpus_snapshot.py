@@ -35,7 +35,9 @@ COLLECTOR_VERSION = "corpus-collector/v1"
 # `tests/test_a_chunker_that_changes_changes_its_version.py` holds the pin. See
 # `docs/research/2026-09-17-a-chunker-that-changes-changes-its-version.md`.
 # v5 (2026-09-25): a note's claims ledger is no longer a chunk (`_is_claim_ledger`).
-EXTRACTOR_VERSION = "markdown-heading-extractor/v5"
+# v6 (2026-12-08): neither are a compiled note's `## Evidence` and `## Related` lists
+# (`_is_reference_section`).
+EXTRACTOR_VERSION = "markdown-heading-extractor/v6"
 
 MAX_CORPUS_FILES = 10_000
 MAX_CORPUS_FILE_BYTES = MAX_KNOWLEDGE_PAGE_BYTES
@@ -85,6 +87,9 @@ _FENCE = re.compile(rb"^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)$")
 _CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 # The opening of a note's claims ledger, as `claims.CLAIM_LEDGER_RE` reads it.
 _CLAIM_LEDGER_OPENING = re.compile(rb"## Claims[ \t]*\r?\n```json[ \t]*\r?\n")
+# The lists a compiled note ends with, which name its sources and its neighbours.
+REFERENCE_SECTION_TITLES = frozenset({"evidence", "related"})
+_COMPILED_NOTE_PREFIX = "knowledge/notes/"
 _CYRILLIC = re.compile(r"[\u0400-\u04ff]")
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LATIN = re.compile(r"[A-Za-z]")
@@ -1866,10 +1871,48 @@ def _is_claim_ledger(content: bytes, heading: re.Match[bytes]) -> bool:
     return _CLAIM_LEDGER_OPENING.match(content, heading.start()) is not None
 
 
+def is_compiled_note(source_path: str) -> bool:
+    """Whether this source is a compiled page, whose reference lists are not prose."""
+    return source_path.replace("\\", "/").startswith(_COMPILED_NOTE_PREFIX)
+
+
+def _is_reference_section(heading: re.Match[bytes]) -> bool:
+    """Whether this is a compiled note's `## Evidence` or `## Related` list.
+
+    Not retrievable text. Measured on the installed vault 2026-12-08: the
+    Evidence lists were 51 % of the indexed bytes of the notes, and a Related
+    list of slugs won a query on the very words of those slugs, so the answer
+    was a list of links titled "Related". Their reader, the completion step in
+    `retrieval._complete_from_pages`, reads them from the page file instead.
+    """
+    if len(heading.group(1)) != 2:
+        return False
+    return _clean_heading(heading.group(2)).casefold() in REFERENCE_SECTION_TITLES
+
+
+def reference_sections_text(content: bytes) -> str:
+    """The text of a compiled note's reference lists, which the index leaves out."""
+    headings = _markdown_headings(content, 0, deadline=None, cancelled=None)
+    parts = [
+        content[heading.start():_heading_end(headings, index, content)]
+        for index, heading in enumerate(headings)
+        if _is_reference_section(heading)
+    ]
+    return b"".join(parts).decode("utf-8", errors="replace")
+
+
 def _append_heading_span(
-    spans: list, content: bytes, heading: re.Match[bytes], end: int, ancestry: list
+    spans: list,
+    content: bytes,
+    heading: re.Match[bytes],
+    end: int,
+    ancestry: list,
+    *,
+    skip_references: bool = False,
 ) -> None:
     if not content[heading.start():end].strip() or _is_claim_ledger(content, heading):
+        return
+    if skip_references and _is_reference_section(heading):
         return
     if len(spans) >= MAX_CORPUS_CHUNKS:
         raise ValueError("corpus chunk row ceiling exceeded")
@@ -2057,6 +2100,7 @@ def _retrieval_spans(
     heading_enabled: bool,
     deadline: float | None,
     cancelled: Callable[[], bool] | None,
+    skip_references: bool = False,
 ) -> tuple[tuple[int, int, tuple[str, ...]], ...]:
     headings = _headings_when_enabled(
         content, searchable_start, heading_enabled, deadline, cancelled
@@ -2070,7 +2114,12 @@ def _retrieval_spans(
             ancestry, len(heading.group(1)), _clean_heading(heading.group(2))
         )
         _append_heading_span(
-            spans, content, heading, _heading_end(headings, index, content), ancestry
+            spans,
+            content,
+            heading,
+            _heading_end(headings, index, content),
+            ancestry,
+            skip_references=skip_references,
         )
     return tuple(_bounded_spans(content, spans))
 
@@ -2113,6 +2162,7 @@ def canonical_retrieval_spans(
         heading_enabled=is_markdown,
         deadline=deadline,
         cancelled=cancelled,
+        skip_references=is_compiled_note(source_path),
     )
 
 
@@ -2155,6 +2205,7 @@ def _chunks(
         heading_enabled=heading_enabled,
         deadline=deadline,
         cancelled=cancelled,
+        skip_references=is_compiled_note(source.relative_path),
     )
     for start, end, heading_ancestry in spans:
         _check_processing_stop(deadline, cancelled)

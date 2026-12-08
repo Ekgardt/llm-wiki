@@ -42,17 +42,26 @@ LEDGER_PAGE = (
     '{"claims":[{"id":"claim-1","text":"A claim."}],"schema_version":"claim-ledger/v1"}\n'
     "```\n"
 )
+REFERENCES_PAGE = (
+    "---\ntype: decision\n---\n# References\n\nOne-sentence summary: a page with lists.\n\n"
+    "## Decision\n\n" + "A paragraph of the decision. " * 12 + "\n\n"
+    "## Evidence\n- `daily:2026-01-01 sha256:" + "a" * 64 + " block:10:00:00 bytes:0-5` — said\n\n"
+    "## Related\n- [[a-page]]\n"
+)
 SOURCES = {
     "knowledge/daily/2026-01-01.md": CONVERSATION,
     "knowledge/notes/a-page.md": PAGE,
     "knowledge/notes/a-ledger-page.md": LEDGER_PAGE,
+    "knowledge/notes/a-references-page.md": REFERENCES_PAGE,
 }
 
 # One pin per released version of the rule. A new version adds a line; an old line never changes.
-# v4 was pinned over the first two sources; v5 added the page with a claims ledger.
+# v4 was pinned over the first two sources; v5 added the page with a claims ledger; v6 the
+# page with Evidence and Related lists.
 PINNED = {
     "markdown-heading-extractor/v4": "bbb697b4db948a325ac3054a8befc3b78162d4ca2440c9d6e5c55785ea4efb3f",
     "markdown-heading-extractor/v5": "587b27f79ed153c8a6c2ded20eb8b06eddcd9d63d4171d394ab8d9086a19416b",
+    "markdown-heading-extractor/v6": "226bd705c1c8f4eced133beb136a2c3910a82fcb1e1048da3dc916acfeb4f09b",
 }
 
 
