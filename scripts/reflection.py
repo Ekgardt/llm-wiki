@@ -3,16 +3,18 @@
 Runs periodically (weekly via scheduled_weekly.py) to evolve the knowledge
 base. Finds pages that have accumulated multiple Update sections and
 rewrites them into a clean, integrated narrative — folding the updates
-into the main text. Old content is preserved in a ## History section.
+into the main text. The page keeps no copy of its old text: Git and the
+transaction's undo window do (ADR 0012).
 
 This implements the A-MEM "memory evolution" operation (NeurIPS 2025):
 historical pages are REWRITTEN as the corpus grows, not just appended to.
 
 Trigger: pages with >= REFLECTION_THRESHOLD Update sections.
-Safety: old body is NEVER deleted — moved to ## History.
+Safety: the rewrite is checked before it is written, and a history block an
+earlier pass left is removed; its claims stay in the merged ledger.
 LLM: one call per page. Content is rewritten from existing text only.
-Claims: the model and the history block see prose only; the page ends with its one
-merged Claims ledger, which the pass writes itself.
+Claims: the model sees prose only; the page ends with its one merged Claims
+ledger, which the pass writes itself.
 
 Usage:
     uv run python scripts/reflection.py              # dry-run (show candidates)
@@ -24,7 +26,6 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,7 +47,9 @@ SUMMARY_PREFIX = "One-sentence summary:"
 # The heading and closing line of the block this pass appends; the live body lies outside it.
 HISTORY_MARKER = "\n## History (pre-reflection"
 HISTORY_CLOSE = "\n</details>"
-_UNTOUCHED_FRONTMATTER = ("status: superseded", "status: archived", "type: decision")
+_UNTOUCHED_FRONTMATTER = ("status: superseded", "status: archived")
+# Enough for a long page and its evidence list; 3000 cut long pages short.
+REFLECTION_MAX_TOKENS = 8000
 
 UPDATE_SECTION_RE = re.compile(r"^## Update \(\d{4}-\d{2}-\d{2}\)", re.MULTILINE)
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
@@ -125,7 +128,8 @@ def _page_source(md: Path) -> bytes:
 
 
 def _never_rewritten(content: str) -> bool:
-    """Retired pages, and decisions: "Decisions are immutable: supersede, never edit in place"."""
+    """Retired pages. A decision is revised like any page since ADR 0012; a reversal is
+    stated in its text."""
     frontmatter, _body = _split_frontmatter(content)
     return any(marker in frontmatter for marker in _UNTOUCHED_FRONTMATTER)
 
@@ -138,12 +142,12 @@ def reflect_page(md: Path, apply: bool = False) -> str:
     source_bytes = _page_source(md)
     content = source_bytes.decode("utf-8")
     if _never_rewritten(content):
-        return f"  {md.stem}: a decision or a retired page is never rewritten, skipping."
+        return f"  {md.stem}: a retired page is never rewritten, skipping."
     frontmatter, body = _split_frontmatter(content)
     live, earlier = _live_and_earlier(body)
     try:
         prose, ledgers = _without_ledgers(live)
-        earlier, earlier_ledgers = _without_ledgers(earlier)
+        _history, earlier_ledgers = _without_ledgers(earlier)
         ledger = _merged_ledger(ledgers + earlier_ledgers)
     except ValueError as error:
         return f"  {md.stem}: not reflected — {error}."
@@ -151,7 +155,7 @@ def reflect_page(md: Path, apply: bool = False) -> str:
     rewritten, message = _reflection(md, prose, len(updates), apply)
     if rewritten is None:
         return message
-    page = (_reflected_page(md, frontmatter, prose, rewritten) + earlier).rstrip() + "\n" + ledger
+    page = _reflected_page(md, frontmatter, prose, rewritten).rstrip() + "\n" + ledger
     encoded = redact_secrets(page).encode("utf-8")
     refused = _unreadable_ledger(encoded, bool(ledger))
     if refused is not None:
@@ -247,7 +251,7 @@ def _llm_reflection(md: Path, body: str) -> tuple[str | None, str]:
     except ImportError:
         return None, f"  {md.stem}: llm_client not available."
     system = "You are a knowledge consolidation engine. Output markdown only."
-    rewritten = call_llm(_reflection_prompt(body), system, max_tokens=3000)
+    rewritten = call_llm(_reflection_prompt(body), system, max_tokens=REFLECTION_MAX_TOKENS)
     refused = _why_not_written(body, rewritten or "")
     if refused is not None:
         return None, f"  {md.stem}: rewrite not written — {refused}."
@@ -277,13 +281,20 @@ all Update sections into the main narrative. The result should read as a
 single coherent page, not a series of patches.
 
 Rules:
-1. PRESERVE all factual claims — do not invent new information.
+1. PRESERVE every fact that is still true — do not invent new information.
 2. INTEGRATE updates into the main text — don't just concatenate; leave no
-   "## Update" section behind.
-3. Keep the same title, the "One-sentence summary:" line, and evidence sections.
-4. Do NOT add a history section: the original is preserved for you.
-5. Do NOT add a claims section: the claims ledger is kept for you.
-6. Target 150-400 words.
+   "## Update" section behind, and say each fact once.
+3. When a later update contradicts earlier text, keep the later fact and say
+   what it replaced: "Until DATE: X. Now Y, because Z." Never leave the old
+   statement standing as current.
+4. Keep the same title and the "One-sentence summary:" line (revise the
+   summary when the facts changed). Gather every Evidence line, unchanged,
+   into one "## Evidence" section, and every link into one "## Related".
+5. Write in English; keep domain terms, identifiers, endpoint names and file
+   paths exactly as written. Name the system or module each statement is about.
+6. Do NOT add a history section: Git keeps the previous text.
+7. Do NOT add a claims section: the claims ledger is kept for you.
+8. Be as long as the facts need and no longer.
 
 === PAGE TO REWRITE ===
 {body}
@@ -295,11 +306,8 @@ Return ONLY the rewritten markdown — no commentary.
 
 
 def _reflected_page(md: Path, frontmatter: str, body: str, rewritten: str) -> str:
-    """Frontmatter, the titled rewrite, then the original prose under a dated History section."""
-    new_content = frontmatter + _titled(rewritten, body, md.stem).rstrip() + "\n"
-    now = datetime.now().strftime("%Y-%m-%d")
-    history_header = f"\n\n## History (pre-reflection {now})\n"
-    return new_content + f"{history_header}<details>\n<summary>Original page before reflection</summary>\n\n{body.strip()}\n\n</details>\n"
+    """Frontmatter and the titled rewrite; the old text stays in Git, not on the page."""
+    return frontmatter + _titled(rewritten, body, md.stem).rstrip() + "\n"
 
 
 def _titled(rewritten: str, body: str, stem: str) -> str:

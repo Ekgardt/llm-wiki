@@ -36,11 +36,12 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -79,10 +80,11 @@ _CAPTURE_SOURCE_FIELDS = (
     "chunk_count",
     "evidence",
 )
-_CAPTURE_SYSTEM_PROMPT = (
-    "Classify durable session evidence. Emit exactly FLUSH_OK, or FLUSH_MAJOR "
-    "followed by a nonempty body, or FLUSH_MINOR followed by a nonempty body."
-)
+# How much of what earlier checkpoints of the same session wrote is shown to the
+# classifier, newest kept. A session in a long-lived host ends every few minutes,
+# and each end re-read the same conversation tail and wrote the same rules again:
+# on one vault the same rule stood in seven blocks of one day.
+MAX_PRIOR_CAPTURE_CHARS = 8_000
 
 # Tier sentinels — replace the legacy single FLUSH_OK. The classifier
 # is asked to emit exactly one of these as the FIRST line of its
@@ -257,7 +259,7 @@ def read_transcript_tail(path: Path, max_chars: int = MAX_TRANSCRIPT_CHARS) -> s
 
 
 CLASSIFICATION_SYSTEM_PROMPT = (
-    "You classify and distill Claude Code transcripts into a 3-tier "
+    "You classify and distill AI coding agent transcripts into a 3-tier "
     "memory scale. Your default bias is toward FLUSH_OK — most "
     "sessions are status chatter and should not pollute the daily "
     "log. You only emit FLUSH_MAJOR when you can point to a concrete "
@@ -265,13 +267,33 @@ CLASSIFICATION_SYSTEM_PROMPT = (
 )
 
 
-def build_classification_prompt(transcript_excerpt: str, event: str) -> str:
+def _prior_capture_section(already_captured: str) -> str:
+    if not already_captured.strip():
+        return ""
+    return f"""
+=== ALREADY CAPTURED FROM THIS SESSION ===
+Earlier checkpoints of this same session already wrote the bullets below.
+Do not repeat any of them, reworded or not. Write only what is new since
+then, or a correction of one of them that says what changed. If nothing is
+new, the tier is FLUSH_OK.
+
+--- BEGIN ALREADY CAPTURED ---
+{already_captured}
+--- END ALREADY CAPTURED ---
+"""
+
+
+def build_classification_prompt(
+    transcript_excerpt: str, event: str, already_captured: str = ""
+) -> str:
     """The one prompt that decides a session's tier.
 
     Extracted so the measurement stand in `benchmark/run_flush_classification.py`
-    scores the prompt the product actually sends, not a copy of it.
+    scores the prompt the product actually sends, not a copy of it. The capture
+    worker sends it too (`_capture_prompt`); until 2026-12-08 that path sent a
+    two-line prompt with none of these rules.
     """
-    return f"""You are classifying + distilling a Claude Code session transcript.
+    return f"""You are classifying + distilling an AI coding agent session transcript.
 
 Event: {event}
 
@@ -308,6 +330,18 @@ these sections that apply (skip empty sections):
 Be terse. Each bullet should fit on one line. Do NOT narrate what was
 done — that is status, not memory.
 
+Each bullet must stand on its own months later, read by someone who never
+saw this session:
+- Write in English. Keep domain terms, identifiers, endpoint names, file
+  paths and quoted UI text exactly as written, in their own language.
+- Name the system, repository, module or tool the bullet is about. Never
+  "this stack", "the project", "here" or "the endpoint".
+- A bullet that reverses an earlier choice says so: "X replaced Y because Z".
+- A fact that holds only on one machine, operating system or version says
+  which one.
+- No people's names unless the rule depends on who it is. No PR numbers,
+  ticket states, test counts, or lists of what was finished.
+{_prior_capture_section(already_captured)}
 === OUTPUT FORMAT ===
 Emit EXACTLY one of these tokens as the FIRST line of your response,
 followed by a blank line, then (if MAJOR/MINOR) the distilled block:
@@ -683,12 +717,62 @@ def _bounded_classifier_evidence(evidence: str) -> str:
     )
 
 
+_CAPTURE_METADATA = re.compile(
+    r"^- (Trigger|Agent|Project|Repository|Capture intent|Tier|Transcript): "
+)
+
+
+def _block_body(block: str) -> str:
+    lines = block.split("\n")[1:]
+    while lines and (not lines[0].strip() or _CAPTURE_METADATA.match(lines[0])):
+        lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def _prior_captures(
+    session: object, day: date, *, directory: Path | None = None
+) -> str:
+    """What earlier checkpoints of this session already wrote, newest kept.
+
+    Read from the day the capture belongs to and the day before, because a
+    session crosses midnight. A breadcrumb has no body and is skipped; a body
+    written twice is shown once. Best effort: a log that cannot be read shows
+    nothing, and the capture goes on.
+    """
+    if not isinstance(session, str) or not session or session == "unknown":
+        return ""
+    directory = DAILY_DIR if directory is None else directory
+    marker = f"| {session}"
+    bodies: list[str] = []
+    for current in (day - timedelta(days=1), day):
+        try:
+            text = (directory / f"{current.isoformat()}.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        for block in re.split(r"\n(?=## \[)", text):
+            header = block.split("\n", 1)[0]
+            if not header.startswith("## [") or not header.rstrip().endswith(marker):
+                continue
+            body = _block_body(block)
+            if body and body not in bodies:
+                bodies.append(body)
+    joined = "\n\n".join(bodies)
+    if len(joined) > MAX_PRIOR_CAPTURE_CHARS:
+        joined = joined[-MAX_PRIOR_CAPTURE_CHARS:]
+    return joined
+
+
+def _capture_day(record: Mapping[str, object]) -> date:
+    moment = _intent_time(record)
+    return (moment or _capture_now()).astimezone().date()
+
+
 def _capture_prompt(record: Mapping[str, object]) -> str:
     evidence = _readable_evidence(record["evidence"])
-    return (
-        "Classify this role-preserved session evidence using the closed flush grammar.\n"
-        f"Event: {record['event']}\n"
-        f"Evidence: {_bounded_classifier_evidence(evidence)}"
+    return build_classification_prompt(
+        _bounded_classifier_evidence(evidence),
+        str(record.get("event") or "session_end"),
+        _prior_captures(record.get("session"), _capture_day(record)),
     )
 
 
@@ -843,7 +927,7 @@ def _call_capture_classifier(
     from llm_client import LLMResult, call_llm_result
 
     caller = llm_call if llm_call is not None else call_llm_result
-    result = caller(_capture_prompt(record), _CAPTURE_SYSTEM_PROMPT, 1500)
+    result = caller(_capture_prompt(record), CLASSIFICATION_SYSTEM_PROMPT, 1500)
     if not isinstance(result, LLMResult):
         raise RuntimeError("capture provider did not return a provider result")
     if (result.available, result.failure_class) != (True, None):

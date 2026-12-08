@@ -396,3 +396,94 @@ def test_without_vectors_the_compile_reads_the_catalog_alone(
     assert "SIMILAR NOTES" not in model.critique_prompts[0]
     assert capsys.readouterr().err.count(UNAVAILABLE) == 1
     assert (vault / "knowledge" / "notes" / "backend-renewal.md").exists()
+
+
+REVISED_BODY = (
+    "A heartbeat renews the backend lease before it expires; a missed renewal frees it.\n"
+    "Until 2026-07-01 the lease had no fixed length. Now it expires after 45 seconds."
+)
+
+
+def test_an_update_of_a_shown_note_revises_it_in_place(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0012: the note's prose is replaced, its evidence and ledger are kept."""
+    _search_over(vault, monkeypatch, tmp_path, vector_state="complete")
+    monkeypatch.setattr(__import__("compile_memory"), "SIMILAR_NOTES_MAX", 1)
+    operation = {**_operation("backend-lease", "Backend lease", REVISED_BODY), "action": "update"}
+    model = _model(monkeypatch, operation)
+
+    assert _compile() == 0
+
+    [draft] = model.draft_prompts
+    assert "revises it in place" in draft
+    page = _page(vault, "backend-lease")
+    assert "## Update (" not in page
+    assert page.count(LEASE_BODY) == 1
+    assert "Now it expires after 45 seconds." in page
+    assert "One-sentence summary: What backend-lease settles." in page
+    assert page.count("# Backend lease\n") == 1
+    assert f"`{EVIDENCE_TEXT} block:09:00:00 bytes:0-10` — Stated." in page
+    assert page.count("## Evidence") == 1
+    assert "block:10:00:00" in page
+    assert LEDGER_TEXT in page
+    assert page.index("## Evidence") < page.index("## Claims")
+
+
+def test_a_fragment_for_a_shown_note_is_appended(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _search_over(vault, monkeypatch, tmp_path, vector_state="complete")
+    monkeypatch.setattr(__import__("compile_memory"), "SIMILAR_NOTES_MAX", 1)
+    operation = {
+        **_operation("backend-lease", "Backend lease", "The lease now lasts 45 seconds."),
+        "action": "update",
+    }
+    _model(monkeypatch, operation)
+
+    assert _compile() == 0
+
+    page = _page(vault, "backend-lease")
+    assert "## Update (" in page
+    assert page.index(LEASE_BODY) < page.index("The lease now lasts 45 seconds.")
+
+
+def test_a_revision_folds_updates_and_drops_history() -> None:
+    import compile_memory
+
+    page = (
+        "---\ntype: pattern\ndescription: \"Old summary.\"\n---\n\n# Lease\n\n"
+        "One-sentence summary: Old summary.\n\n## Lesson\nThe lease lasts thirty seconds.\n\n"
+        "## Evidence\n- `daily:a` — one\n\n## Related\n- [[queue]]\n\n"
+        "## Claims\n```json\n{\"claims\":[],\"schema_version\":\"claim-ledger/v1\"}\n```\n\n"
+        "## Update (2026-07-02)\nThe lease lasts forty seconds.\n\n## Evidence\n- `daily:b` — two\n\n"
+        "## History (pre-reflection 2026-07-03)\n<details>\n\n## Lesson\nOld text.\n\n</details>\n"
+    ).encode()
+    semantic = {
+        "body_markdown": "## Lesson\nThe lease lasts forty seconds; until 2026-07-02 it lasted thirty seconds.",
+        "summary": "New summary.",
+        "body_section": "Lesson",
+        "evidence": [{"claim": "three"}],
+    }
+
+    revised = compile_memory._revised_page(page, semantic, ["daily:c"]).decode()
+
+    assert 'description: "New summary."' in revised
+    assert "One-sentence summary: New summary." in revised
+    assert "## Update" not in revised
+    assert "History" not in revised
+    assert "Old text." not in revised
+    assert "- `daily:a` — one\n- `daily:b` — two\n- `daily:c` — three" in revised
+    assert "## Related\n- [[queue]]" in revised
+    assert revised.count("## Claims") == 1
+
+
+def test_a_new_note_body_does_not_replace_the_note_it_duplicates() -> None:
+    """A create turned into an update keeps too few of the note's words to replace it."""
+    import compile_memory
+
+    prose = "## Lesson\nA heartbeat renews the backend lease before it expires; a missed renewal frees it."
+    other = "## Lesson\nOperators configure expiry windows through environment variables documented separately."
+
+    assert compile_memory._is_revision_of(prose + " Lease lasts 45 seconds.", prose)
+    assert not compile_memory._is_revision_of(other, prose)

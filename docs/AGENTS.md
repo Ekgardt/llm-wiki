@@ -40,7 +40,7 @@ is rejected.
 
 ## Categories
 - **concepts/** — noun-shaped mental models.
-- **decisions/** — dated choice + alternatives rejected + reason. Immutable; supersede, don't edit.
+- **decisions/** — dated choice + alternatives rejected + reason. Revised in place, stating any reversal; a replaced topic is superseded (ADR 0012).
 - **patterns/** — verb-shaped recurring approach.
 - **debugging/** — symptom → cause → resolution.
 - **qa/** — settled answer to a non-obvious recurring question.

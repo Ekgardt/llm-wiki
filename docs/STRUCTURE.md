@@ -555,7 +555,9 @@ or nonzero active state remains fail-closed.
 - `scripts/` — Python pipeline and host helpers. Central hub:
   `memory_state.py` (path/lock/state), `compile_memory.py` (LLM compile +
   VERIFY-BEFORE-WRITE; its prompt lists every live note by slug and describes
-  only the notes related to the batch, ADR 0006), `flush_memory.py` (3-tier classification),
+  only the notes related to the batch, ADR 0006; an update of a note it was shown revises
+  the note in place, ADR 0012), `flush_memory.py` (3-tier classification; a capture is
+  shown what earlier checkpoints of its session wrote, ADR 0012),
   `maybe_compile.py` (PID-locked spawn), `search_memory.py` (entry point; fusion lives in `retrieval.py`),
   `llm_client.py` (5 backends + fake), `integration_adapter.py` (thin host
   lifecycle boundary), `mcp_server.py` (13 task-shaped tools), and `doctor.py`.

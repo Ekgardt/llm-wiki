@@ -173,21 +173,33 @@ class TestARewriteIsCheckedBeforeItIsWritten:
 
         assert written == {}
 
-    def test_a_good_rewrite_keeps_the_old_body_once(self, tmp_path, monkeypatch):
+    def test_a_good_rewrite_keeps_no_copy_of_the_old_body(self, tmp_path, monkeypatch):
+        """ADR 0012: Git and the undo window keep the old text, not the page."""
         reflection, page, written = _vault_page(tmp_path, monkeypatch, PAGE, GOOD_REWRITE)
 
         reflection.reflect_page(page, apply=True)
 
         text = written[page].decode("utf-8")
-        assert (text.count("Original content."), text.count("## History (pre-reflection")) == (1, 1)
+        assert (text.count("Original content."), text.count("## History (pre-reflection")) == (0, 0)
 
-    def test_a_decision_is_never_a_candidate_and_never_rewritten(self, tmp_path, monkeypatch):
+    def test_an_earlier_history_block_is_removed(self, tmp_path, monkeypatch):
+        reflected = PAGE + "\n\n## History (pre-reflection 2026-03-01)\n<details>\n\nOld page.\n\n</details>\n"
+        reflection, page, written = _vault_page(tmp_path, monkeypatch, reflected, GOOD_REWRITE)
+
+        reflection.reflect_page(page, apply=True)
+
+        text = written[page].decode("utf-8")
+        assert ("Old page." in text, "History" in text) == (False, False)
+
+    def test_a_decision_is_revised_like_any_page(self, tmp_path, monkeypatch):
         decision = PAGE.replace("type: pattern", "type: decision")
         reflection, page, written = _vault_page(tmp_path, monkeypatch, decision, GOOD_REWRITE)
 
         message = reflection.reflect_page(page, apply=True)
 
-        assert (reflection.find_reflection_candidates(), written, "never rewritten" in message) == ([], {}, True)
+        assert [item["slug"] for item in reflection.find_reflection_candidates()] == ["growing-page"]
+        assert "reflected" in message
+        assert written[page].decode("utf-8").startswith("---\ntype: decision\n")
 
     def test_a_reflected_page_with_new_updates_is_a_candidate_again(self, tmp_path, monkeypatch):
         reflected = (
