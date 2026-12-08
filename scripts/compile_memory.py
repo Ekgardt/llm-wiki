@@ -209,11 +209,11 @@ ALLOWED_CATEGORIES = frozenset(
     {"concepts", "decisions", "patterns", "debugging", "qa"}
 )
 DRAFT_PROGRAM = (
-    "compile-draft/v11: exact-source-line-selectors atomic-claim-scopes all-daily-parts note-catalog similar-notes "
+    "compile-draft/v12: revise-shown-notes-in-place written-to-last exact-source-line-selectors atomic-claim-scopes all-daily-parts note-catalog similar-notes "
     "semantic operations with derived-provenance claims, trusted durability rules, bare bodies, module tags"
 )
 CRITIQUE_PROGRAM = (
-    "compile-critique/v7: specificity durability evidence completeness, "
+    "compile-critique/v8: a revision keeps every fact, written-to-last, specificity durability evidence completeness, "
     "one verdict for every operation, trusted durability rules, note catalog, similar notes, "
     "duplicate verdict, operations carry module tags"
 )
@@ -230,7 +230,19 @@ Never a note, however well evidenced:
 - point-in-time deployment or environment state;
 - one-off setup of the owner's machine;
 - generic knowledge that any documentation already covers.
-Keep the lasting lesson behind such a fact when there is one, without the fact."""
+Keep the lasting lesson behind such a fact when there is one, without the fact.
+WRITING RULES (instructions, not source content)
+Write every note so a reader who never saw the session can act on it months later:
+- write in English; keep domain terms, identifiers, endpoint names, file paths and
+  quoted UI text exactly as the source writes them, in their own language;
+- name the system, repository, module or tool a statement is about; never "this
+  stack", "the project", "here" or "the endpoint";
+- one fact lives in one note: put it in the note whose title covers it, and link
+  to that note from others instead of repeating it;
+- a fact that reverses an earlier one says so in the text: "Until DATE: X. Now Y,
+  because Z." Never leave the old statement standing above the new one;
+- a fact that holds only on one machine, operating system or version says which;
+- no people's names unless the rule depends on who it is."""
 DRAFT_SYSTEM = "You are a skeptical memory editor. Return only the requested JSON."
 CRITIQUE_SYSTEM = "You are a strict memory-plan critic. Return only the requested JSON."
 RAW_PLAN_SCHEMA = {
@@ -2264,12 +2276,14 @@ END OF SIMILAR NOTES
 
 
 DRAFT_SIMILAR_INSTRUCTION = (
-    "When a fact belongs to one of the similar notes, update that note with only what its "
-    "text does not already say, and omit the fact when it already says it."
+    "When a fact belongs to one of the similar notes, update that note by revising its "
+    "whole text, and omit the fact when the note already says it."
 )
 CRITIQUE_SIMILAR_INSTRUCTION = (
     "Compare every operation with the similar notes: a create one of them already covers is "
-    "a duplicate of it, and an update that adds nothing to its text is dropped."
+    "a duplicate of it, and an update that adds nothing to its text is dropped. An update "
+    "of a similar note is its complete revised text: drop it when it loses a fact the note "
+    "states that the sources do not make outdated."
 )
 
 
@@ -2388,9 +2402,15 @@ When a fact belongs to a topic a catalog entry already covers, update that entry
 using its slug exactly as listed.
 Never create a slug for a topic a catalog entry already covers, under any name.
 Create a new slug only for a topic no entry covers.
-An update adds a dated section below the note as it stands, even when its body is
-not shown here: write only what the note does not already say, and never restate or
-replace the rest. If a fact is already covered, omit it.
+An update to a note whose full text this prompt shows, as a similar note, revises it in place:
+body_markdown is the note's complete new text, from its first section down to, but
+not including, its Related section, with every ## section it keeps. Merge each new fact
+where it belongs, correct what the new facts make outdated, keep every fact that is
+still true, and fold any old "Update (date)" sections into the text. The summary is the
+revised one-sentence summary; keep the title. The compiler keeps the evidence, links
+and claims. An update to a note whose text is not shown adds a dated section below
+it: write only what is new, and never restate or replace the rest. If a fact is
+already covered, omit it.
 
 {_module_tags_block(inputs)}
 
@@ -4492,8 +4512,13 @@ class _ApplyPlan:
             target.content, proposed_tags(semantic.get("tags", []), project)
         )
         self._remember_new_tags(added, project)
-        update = _update_section(semantic, references, self.completed_at)
-        linked = _with_related_links(tagged.rstrip() + update, links)
+        revised = None
+        if path in self.inputs.similar:
+            revised = _revised_page(tagged, semantic, references)
+        if revised is None:
+            update = _update_section(semantic, references, self.completed_at)
+            revised = tagged.rstrip() + update
+        linked = _with_related_links(revised, links)
         page = _with_claim_ledger(linked, _claims_new_to(target.content, claims, path))
         self.changes.append(
             MarkdownChange.replace(path, page, max_before_bytes=MAX_AFTER_IMAGE_BYTES)
@@ -4836,6 +4861,125 @@ def _receipt_authority(receipts: Sequence[Mapping[str, object]]) -> tuple[str, s
     if len(ids) != 1 or len(keys) != 1:
         raise ValueError("compile receipts disagree about transaction authority")
     return ids.pop(), keys.pop()
+
+
+# A revision shorter than this share of the prose it replaces is a fragment the
+# draft wrote as an addition, and it is appended instead (ADR 0012).
+MIN_REVISION_SHARE = 0.5
+# A revision keeps at least this share of the old prose's words. A body written
+# as a new note, then turned into an update by the snapshot or by a duplicate
+# verdict, shares far fewer, and replacing the note with it would lose facts.
+MIN_REVISION_WORDS_KEPT = 0.6
+_REVISION_WORD_RE = re.compile(r"\w{4,}")
+_REVISION_SECTION_RE = re.compile(r"^##[ \t]+(evidence|related|claims|update|history)\b", re.I)
+_SUMMARY_LINE_RE = re.compile(r"(?m)^One-sentence summary:.*$")
+_DESCRIPTION_LINE_RE = re.compile(r'(?m)^description:[ \t]*(?:"[^"\n]*"|[^\n"|>][^\n]*)$')
+
+
+@dataclass(frozen=True)
+class _NoteParts:
+    head: str
+    prose: str
+    evidence: tuple[str, ...]
+    related: tuple[str, ...]
+
+
+def _note_parts(body: str) -> _NoteParts:
+    """A note body split into what a revision replaces and what it keeps.
+
+    `head` is the title and summary above the first section. `prose` is every
+    other section except Evidence, Related, Claims, the dated `## Update` sections
+    a revision folds in, and a reflection `## History` block, which runs to the
+    end. Evidence and Related lines are gathered from wherever they stand.
+    """
+    head: list[str] = []
+    prose: list[str] = []
+    evidence: list[str] = []
+    related: list[str] = []
+    section = "head"
+    fence = ""
+    for line in body.splitlines():
+        if fence:
+            fence = "" if _closes_fence(line, fence) else fence
+        elif section != "history" and (match := _REVISION_SECTION_RE.match(line)):
+            section = match.group(1).lower()
+            continue
+        elif section != "history" and line.startswith("## "):
+            section = "prose"
+        elif (opening := _FENCE_RE.match(line)) is not None:
+            fence = opening.group(1)
+        if section == "head":
+            head.append(line)
+        elif section == "prose":
+            prose.append(line)
+        elif section == "evidence" and line.startswith("- ") and line not in evidence:
+            evidence.append(line)
+        elif section == "related" and line.startswith("- ") and line not in related:
+            related.append(line)
+    return _NoteParts(
+        "\n".join(head).strip(), "\n".join(prose).strip(), tuple(evidence), tuple(related)
+    )
+
+
+def _is_revision_of(revision: str, prose: str) -> bool:
+    """Long enough, and keeping enough of the old words, to replace the prose."""
+    if len(revision) < MIN_REVISION_SHARE * len(prose):
+        return False
+    old = {word.casefold() for word in _REVISION_WORD_RE.findall(prose)}
+    if not old:
+        return True
+    new = {word.casefold() for word in _REVISION_WORD_RE.findall(revision)}
+    return len(old & new) >= MIN_REVISION_WORDS_KEPT * len(old)
+
+
+def _revised_head(head: str, summary: str) -> str:
+    line = f"One-sentence summary: {summary}"
+    if _SUMMARY_LINE_RE.search(head):
+        return _SUMMARY_LINE_RE.sub(lambda _match: line, head, count=1)
+    return f"{head}\n\n{line}" if head else line
+
+
+def _revised_frontmatter(frontmatter: str, summary: str) -> str:
+    line = f'description: "{_escape_yaml(summary)}"'
+    return _DESCRIPTION_LINE_RE.sub(lambda _match: line, frontmatter, count=1)
+
+
+def _revised_page(
+    page: bytes, semantic: Mapping[str, object], references: Sequence[str]
+) -> bytes | None:
+    """The note with its prose replaced by the draft's revision, or None (ADR 0012).
+
+    None when the body is not a revision of this note: shorter than half of the
+    prose it would replace, or keeping too few of its words. The title stays; the summary, the evidence, the links and the claims
+    ledger are merged. Dated update sections and a reflection history block go.
+    """
+    start = read_frontmatter(page).body_start
+    ledger = CLAIM_LEDGER_RE.search(page, start)
+    body = page[start:] if ledger is None else page[start : ledger.start()] + page[ledger.end() :]
+    parts = _note_parts(body.decode("utf-8", errors="replace"))
+    revision = str(semantic["body_markdown"]).strip()
+    if not _is_revision_of(revision, parts.prose):
+        return None
+    if not revision.startswith("## "):
+        revision = f"## {semantic.get('body_section') or 'Lesson'}\n{revision}"
+    summary = str(semantic["summary"])
+    fresh = _evidence_lines(semantic["evidence"], references).splitlines()
+    evidence = [*parts.evidence, *(line for line in fresh if line not in parts.evidence)]
+    text = (
+        _revised_frontmatter(page[:start].decode("utf-8"), summary)
+        + "\n"
+        + _revised_head(parts.head, summary)
+        + "\n\n"
+        + revision
+        + "\n\n## Evidence\n"
+        + "\n".join(evidence)
+        + ("\n\n## Related\n" + "\n".join(parts.related) if parts.related else "")
+        + "\n"
+    )
+    revised = text.encode("utf-8")
+    if ledger is not None:
+        revised += b"\n" + page[ledger.start() : ledger.end()] + b"\n"
+    return revised
 
 
 def _update_section(

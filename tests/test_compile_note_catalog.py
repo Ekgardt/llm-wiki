@@ -324,7 +324,7 @@ def test_a_batch_the_notes_published_before_it_crowd_out_stays_pending(
     """The run went on refreshing each batch; a grown catalog used to refuse it whole."""
     import compile_memory
 
-    monkeypatch.setenv(WINDOW_ENV, "16000")
+    monkeypatch.setenv(WINDOW_ENV, "16500")
     daily = vault / "knowledge" / "daily" / f"{DAY}.md"
     [batch] = compile_memory.pack_compile_batches(
         compile_memory.snapshot_compile_inputs([daily]), model=None

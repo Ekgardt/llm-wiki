@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A compile update revises the note in place** (ADR 0012). When the draft
+  updates a note it was shown in full, its body is the note's complete revised
+  text: new facts merged where they belong, outdated ones corrected, a reversal
+  stated as "Until DATE: X. Now Y". The compiler keeps the title, merges the
+  evidence, links and claims ledger, and drops old `## Update` sections and any
+  reflection history block. A body shorter than half the old prose, or keeping
+  under 60 % of its words, is appended as before, and so is an update of a note
+  the draft was not shown. The draft and critique carry new writing rules
+  (English, name the system, one fact in one note, scope machine facts), so
+  every cached plan is drafted again once.
+- **Reflection keeps no history block and revises decisions.** Git and the undo
+  window keep the previous text; an existing `## History (pre-reflection …)`
+  block is removed. The output budget rises from 3000 to 8000 tokens.
+- **The capture classifier gets the full classification prompt.** The live
+  capture path sent a two-line prompt; it now sends the measured prompt the
+  benchmark scores, with writing rules, and shows what earlier checkpoints of
+  the same session already wrote, so a long-lived session no longer captures the
+  same rule at every checkpoint.
+
 ### Added
 
 - **The nightly replays a refused append** (ADR 0011). A daily-log breadcrumb

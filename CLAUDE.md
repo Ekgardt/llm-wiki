@@ -407,11 +407,13 @@ When asked to compile or ingest new material:
     missing frontmatter; `lint_memory.py` flags violations as
     `missing_frontmatter` / `missing_required_type`.
 
-12. **When a new fact conflicts with an existing page, mark the old
+12. **When a new page replaces an existing page's topic, mark the old
     `status: superseded` and add a `superseded_by: [[<new-slug>]]` link —
-    never delete.** History outranks tidiness. The old page stays in git, in
-    the graph, and in the index, but retrieval excludes it. Decisions are
-    immutable: supersede, never edit in place.
+    never delete.** The old page stays in git, in the graph, and in the
+    index, but retrieval excludes it. When a fact on a page changes, revise
+    the page in place, decisions included: the text states the reversal
+    ("Until DATE: X. Now Y, because Z.") and Git keeps the previous text
+    (ADR 0012).
 
 13. **Set `confidence` (high|medium|low) and `source_authority`
     (user|ai-derived|web|inferred) when a page makes a claim.** Hierarchy:
@@ -446,7 +448,7 @@ When asked to compile or ingest new material:
 |------|----------|-------|
 | `concept` | `knowledge/notes/<slug>.md` | Mental models. Never archives. |
 | `entity` | `knowledge/notes/<slug>.md` | Named things/people/orgs. Never archives. |
-| `decision` | `knowledge/notes/<slug>.md` | Dated choice + rationale. Immutable; supersede. |
+| `decision` | `knowledge/notes/<slug>.md` | Dated choice + rationale. Revised in place; a replaced topic is superseded. |
 | `pattern` | `knowledge/notes/<slug>.md` | Recurring approach. 180-day archive. |
 | `debugging` | `knowledge/notes/<slug>.md` | Symptom → cause → fix. 60-day archive. |
 | `qa` | `knowledge/notes/<slug>.md` | Settled answer to a recurring question. 365-day. |
