@@ -6,7 +6,8 @@ compile's model proposes tags; this module decides what is kept:
 
 - a tag is lowercase kebab-case of at most `MAX_TAG_CHARS`; anything else is
   folded into that form, and dropped when it cannot be;
-- the project's own name is never a tag of its notes;
+- the project's own name is never a tag of its notes, and neither is a word that
+  names no module (`NOT_MODULE_TAGS`) or a ticket key such as `hous-15`;
 - one operation keeps at most `MAX_PROPOSED_TAGS`, and a note stops gaining tags
   at `MAX_NOTE_TAGS`. A tag already on a note is never removed.
 
@@ -26,6 +27,18 @@ MAX_PROPOSED_TAGS = 5
 MAX_NOTE_TAGS = 8
 TAG_PATTERN = "^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
+# Words a model reaches for that name no module: a note genre, which `type:` already
+# says, or a word true of every note. Measured on the installed vault 2026-12-08:
+# `runbook` was on 82 of 400 notes of one project and `tools` on 27 of 49 without one.
+NOT_MODULE_TAGS = frozenset(
+    {
+        "bug", "code", "debugging", "decision", "docs", "fix", "general", "global",
+        "how-to", "howto", "lesson", "misc", "notes", "pattern", "preferences",
+        "reference", "review", "runbook", "tooling", "tools", "workflow",
+    }
+)
+# A ticket key names a piece of work, not the module it changes.
+_TICKET_KEY = re.compile(r"^[a-z]{2,10}-[0-9]+$")
 _NOT_KEBAB = re.compile(r"[^a-z0-9]+")
 _TAGS_KEY = re.compile(r"^tags[ \t]*:")
 # The lines that continue a top-level value: indented text or block-list items.
@@ -42,13 +55,18 @@ def normalized_tag(value: object) -> str | None:
     return tag
 
 
+def names_a_module(tag: str) -> bool:
+    """Whether a normalised tag can name a module: not a genre, a generic word or a ticket."""
+    return tag not in NOT_MODULE_TAGS and _TICKET_KEY.match(tag) is None
+
+
 def proposed_tags(values: Iterable[object], project: str | None) -> list[str]:
     """The proposed tags a note may carry: normalised, deduped, capped, never its project."""
     own_name = normalized_tag(project) if project else None
     kept: list[str] = []
     for value in values:
         tag = normalized_tag(value)
-        if tag is None or tag == own_name or tag in kept:
+        if tag is None or tag == own_name or tag in kept or not names_a_module(tag):
             continue
         kept.append(tag)
     return kept[:MAX_PROPOSED_TAGS]

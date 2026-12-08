@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Tags name modules, the most specific first.** The compile shows each
+  project's tags with how many notes carry each, asks for 1 to 4 tags with the
+  narrowest module first, and drops a tag that names no module: a note genre such
+  as `runbook`, a generic word such as `tools`, or a ticket key such as `abc-15`
+  (`note_tags.names_a_module`). Such tags on older notes are no longer offered for
+  reuse.
+
 - **A compile update revises the note in place** (ADR 0012). When the draft
   updates a note it was shown in full, its body is the note's complete revised
   text: new facts merged where they belong, outdated ones corrected, a reversal
