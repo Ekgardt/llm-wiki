@@ -204,9 +204,14 @@ def resolve_link(target: str) -> Path | None:
 
 
 def check_evidence_references(pages: list[Path]) -> list[str]:
-    """Resolve every canonical logical evidence reference and fail closed."""
+    """Resolve every canonical logical evidence reference and fail closed.
+
+    References are resolved grouped by the day they cite, so the resolver
+    indexes each day's slices once, and the findings keep page order.
+    """
     resolver = EvidenceResolver(ROOT, state_root=STATE_ROOT)
-    findings: list[str] = []
+    findings: list[str | None] = []
+    pending: list[tuple[str, int, str, object]] = []
     for page in pages:
         try:
             text = read_stable_bytes(
@@ -219,11 +224,14 @@ def check_evidence_references(pages: list[Path]) -> list[str]:
             findings.append(f"{_rel(page)}: evidence scan failed: {exc}")
             continue
         for reference in references:
-            try:
-                resolver.resolve(reference)
-            except (EvidenceResolutionError, OSError, ValueError) as exc:
-                findings.append(f"{_rel(page)}: {reference}: {exc}")
-    return findings
+            pending.append((reference.daily_id, len(findings), _rel(page), reference))
+            findings.append(None)
+    for _day, slot, page_name, reference in sorted(pending, key=lambda item: item[:2]):
+        try:
+            resolver.resolve(reference)
+        except (EvidenceResolutionError, OSError, ValueError) as exc:
+            findings[slot] = f"{page_name}: {reference}: {exc}"
+    return [finding for finding in findings if finding is not None]
 
 
 # ---------- individual checks ----------

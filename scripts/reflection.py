@@ -160,12 +160,14 @@ def reflect_page(md: Path, apply: bool = False) -> str:
     refused = _unreadable_ledger(encoded, bool(ledger))
     if refused is not None:
         return f"  {md.stem}: rewrite not written — {refused}."
+    relative = md.relative_to(ROOT).as_posix()
+    # Bound to the page it replaces too: with no dated history block, a later pass
+    # can write the same bytes over a page that changed since, and an id bound only
+    # to the result named the earlier, committed transaction ("target drift").
     mutate_knowledge(
-        stable_operation_id("reflection", md.relative_to(ROOT).as_posix(), encoded),
+        stable_operation_id("reflection", f"{relative}@{sha256_bytes(source_bytes)}", encoded),
         {md: encoded},
-        preconditions={
-            md.relative_to(ROOT).as_posix(): sha256_bytes(source_bytes)
-        },
+        preconditions={relative: sha256_bytes(source_bytes)},
     )
     return f"  {md.stem}: reflected ({len(updates)} updates integrated)."
 

@@ -3,6 +3,10 @@
 The body sent to the model held the Claims ledger and the history block kept the
 original `## Claims`: a consolidated note carried two Claims headings, and every
 ledger reader refused it. Spec: `docs/specs/2026-09-24-readable-memory.md`, Stage 5.
+
+Since ADR 0012 the page keeps no history block (Git and the undo window keep the
+old text), a block an earlier pass left is removed with its claims merged into
+the one ledger, and a decision is consolidated like any other page.
 """
 from __future__ import annotations
 
@@ -103,10 +107,6 @@ def _claim_ids(page: Path) -> list[str]:
     return [str(record["id"]) for record in ledger["claims"]]
 
 
-def _history(text: str) -> str:
-    return text.split("<details>", 1)[1].split("</details>", 1)[0]
-
-
 def test_a_note_with_two_updates_becomes_one_page_with_one_ledger(tmp_path):
     claim = _claim(tmp_path, "claim:alpha-0")
     note = "---\ntype: concept\n---\n\n" + PROSE + _ledger(claim) + UPDATES
@@ -115,14 +115,13 @@ def test_a_note_with_two_updates_becomes_one_page_with_one_ledger(tmp_path):
 
     run = _weekly(tmp_path)
 
-    text = (notes / "alpha-service.md").read_text(encoding="utf-8")
-    assert [("## Claims" in prompt, "claim-ledger/v1" in prompt) for prompt in run["prompts"]] == [(False, False)]
-    assert "One-sentence summary: alpha serves the backend and moved twice." in text
-    assert (text.count("<details>"), text.count("## Claims")) == (1, 1)
-    assert "Alpha moved again." in _history(text) and "## Claims" not in _history(text)
-    assert text.rstrip().endswith("```") and text.rsplit("\n## ", 1)[1].startswith("Claims")
-    assert _claim_ids(notes / "alpha-service.md") == ["claim:alpha-0"]
-    assert (notes / "alpha-decision.md").read_text(encoding="utf-8") == decision
+    assert [("## Claims" in prompt, "claim-ledger/v1" in prompt) for prompt in run["prompts"]] == [(False, False)] * 2
+    for name in ("alpha-service.md", "alpha-decision.md"):
+        text = (notes / name).read_text(encoding="utf-8")
+        assert "One-sentence summary: alpha serves the backend and moved twice." in text
+        assert (text.count("<details>"), text.count("## Claims"), text.count("## Update (")) == (0, 1, 0)
+        assert text.rstrip().endswith("```") and text.rsplit("\n## ", 1)[1].startswith("Claims")
+        assert _claim_ids(notes / name) == ["claim:alpha-0"]
 
 
 def test_a_note_the_old_pass_left_with_two_ledgers_ends_with_one_merged_ledger(tmp_path):
@@ -138,7 +137,7 @@ def test_a_note_the_old_pass_left_with_two_ledgers_ends_with_one_merged_ledger(t
     _weekly(tmp_path)
 
     text = (notes / "alpha-service.md").read_text(encoding="utf-8")
-    assert (text.count("<details>"), text.count("## Claims")) == (2, 1)
+    assert (text.count("<details>"), text.count("## History"), text.count("## Claims")) == (0, 0, 1)
     assert sorted(_claim_ids(notes / "alpha-service.md")) == ["claim:alpha-0", "claim:alpha-1"]
 
 
@@ -153,9 +152,8 @@ def test_updates_compile_appends_after_the_ledger_are_consolidated_next_week(tmp
     run = _weekly(tmp_path)
 
     text = page.read_text(encoding="utf-8")
-    assert (len(run["prompts"]), text.count("<details>"), text.count("## Claims")) == (1, 2, 1)
-    assert "## Update (" not in text.split("## History (pre-reflection", 1)[0]
-    assert "Alpha stayed." in _history(text)
+    assert (len(run["prompts"]), text.count("<details>"), text.count("## Claims")) == (1, 0, 1)
+    assert "## Update (" not in text
     assert _claim_ids(page) == ["claim:alpha-0"]
 
 
